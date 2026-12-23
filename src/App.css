@@ -1073,3 +1073,24 @@
     gap: 8px;
   }
 }
+/* ---------- Google login note and final wish ---------- */
+.fine {
+  margin: 12px 0 0;
+  font-size: 9px;
+  line-height: 1.5;
+  color: #28466f;
+}
+
+.final-wish {
+  margin: 10px 0 12px;
+  padding: 12px 14px;
+  border-left: 4px solid #183d6b;
+  background: rgba(255, 255, 255, 0.72);
+  box-shadow: 0 0 0 1px #8ea2c4;
+  font-size: 14px;
+  font-style: italic;
+  line-height: 1.5;
+  color: #0b2f66;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
