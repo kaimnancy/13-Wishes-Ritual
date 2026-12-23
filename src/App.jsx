@@ -94,12 +94,12 @@ function Frame({ session, status, burnId, onSignOut, children }) {
               <div id="spot-guide" className={`spot-more ${guideOpen ? 'is-open' : ''}`} aria-hidden={!guideOpen}>
                 <div>
                   <ol className="spot-steps">
-                    <li><b>Sign in</b> with your email and the 6-digit code we send you.</li>
+                    <li><b>Sign in</b> with your Google account.</li>
                     <li><b>Write 13 wishes</b>, one at a time. Press Enter to fold each one into the jar.</li>
                     <li><b>Begin the ritual.</b> Your wishes are sealed. You cannot read them again.</li>
                     <li><b>Each day opens at 00:05 IST.</b> Press Fulfil My Wish once to burn one random wish. You are never told which.</li>
                     <li><b>Forget a day?</b> One wish still leaves on its own when that day closes.</li>
-                    <li><b>After 12 days,</b> one wish remains. On day 13 it is emailed to you. It is yours to make real.</li>
+                    <li><b>After 12 days,</b> one wish remains. On day 13 it appears on this page. It is yours to make real.</li>
                   </ol>
                 </div>
               </div>
@@ -146,36 +146,21 @@ function Frame({ session, status, burnId, onSignOut, children }) {
   )
 }
 
-/* ---------- login: email, then 6-digit code ---------- */
+/* ---------- login: Google sign-in ---------- */
 function Login() {
-  const [step, setStep] = useState('email')
-  const [email, setEmail] = useState('')
-  const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
 
-  async function sendCode(e) {
-    e.preventDefault()
+  async function google() {
     setBusy(true); setMsg('')
-    const { error } = await supabase.auth.signInWithOtp({
-      email: email.trim(), options: { shouldCreateUser: true },
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: { redirectTo: window.location.origin },
     })
-    setBusy(false)
-    if (error) setMsg(error.message)
-    else setStep('code')
-  }
-
-  async function verify(e) {
-    e.preventDefault()
-    setBusy(true); setMsg('')
-    const token = code.trim()
-    let { error } = await supabase.auth.verifyOtp({ email: email.trim(), token, type: 'email' })
     if (error) {
-      const retry = await supabase.auth.verifyOtp({ email: email.trim(), token, type: 'signup' })
-      error = retry.error
+      setBusy(false)
+      setMsg('Could not start Google sign-in. Please try again.')
     }
-    setBusy(false)
-    if (error) setMsg('That code is wrong or has expired. Check the newest email, or request a new code.')
   }
 
   return (
@@ -183,30 +168,18 @@ function Login() {
       <div className="ph">WELCOME TO 13 WISHES</div>
       <div className="content">
         <div className="copy">
-          <h2>{step === 'email' ? 'Sign in with your email' : 'Enter your code'}</h2>
+          <h2>Sign in with Google</h2>
           <p>
             Between one year and the next, there is a quiet stretch where anything still feels
             possible. Write thirteen wishes. Each day one quietly steps aside, and you are never
-            told which. Only one remains, and it will find its way to your inbox.
+            told which. Only one remains, and it will be waiting for you here on day 13.
           </p>
-          {step === 'email' ? (
-            <form onSubmit={sendCode}>
-              <label className="lbl" htmlFor="email">EMAIL ADDRESS</label>
-              <input id="email" className="field" type="email" required autoComplete="email"
-                value={email} onChange={(e) => setEmail(e.target.value)} />
-              <button className="gbtn" disabled={busy}>{busy ? 'SENDING...' : 'SEND CODE'}</button>
-            </form>
-          ) : (
-            <form onSubmit={verify}>
-              <label className="lbl" htmlFor="code">6-DIGIT CODE SENT TO {email.toUpperCase()}</label>
-              <input id="code" className="field" inputMode="numeric" autoComplete="one-time-code"
-                required maxLength={10} value={code} onChange={(e) => setCode(e.target.value)} />
-              <button className="gbtn" disabled={busy}>{busy ? 'CHECKING...' : 'ENTER'}</button>
-              <button type="button" className="link dark" onClick={() => { setStep('email'); setCode(''); setMsg('') }}>
-                Use a different email
-              </button>
-            </form>
-          )}
+          <button type="button" className="gbtn" onClick={google} disabled={busy}>
+            {busy ? 'OPENING GOOGLE...' : 'CONTINUE WITH GOOGLE'}
+          </button>
+          <p className="fine">
+            We only use your email address to keep your ritual separate from everyone else&rsquo;s.
+          </p>
           {msg && <p className="msg" role="alert">{msg}</p>}
         </div>
         <WishJar count={13} caption="13 WISHES · NEW YEAR RITUAL" />
@@ -250,7 +223,7 @@ function Wishes({ onStarted }) {
     setBusy(false)
     if (error) {
       if (error.message.includes('already_started')) onStarted()
-      else if (error.message.includes('email_not_verified')) setMsg('Your email is not verified yet. Sign in again with a code.')
+      else if (error.message.includes('email_not_verified')) setMsg('Your email is not verified yet. Please sign out and sign in again.')
       else setMsg('Something went wrong. Check that all 13 wishes are filled in and try again.')
     } else onStarted()
   }
@@ -290,7 +263,7 @@ function Wishes({ onStarted }) {
               <h2>All thirteen are folded inside</h2>
               <p>
                 Once you begin, your wishes are sealed. You will not be able to read them again,
-                and one will leave each day starting tomorrow at 00:05. Only the last one is sent to you.
+                and one will leave each day starting tomorrow at 00:05. Only the last one is shown to you.
               </p>
               <div className="btns">
                 <button className="gbtn alt" onClick={() => setI(12)} disabled={busy}>BACK</button>
@@ -386,19 +359,37 @@ function Ritual({ status, userId, onChange, onFulfilBurn }) {
   )
 }
 
-/* ---------- day 13: final wish is emailed ---------- */
-function Final() {
+/* ---------- day 13: the last wish is shown here ---------- */
+function Final({ completed }) {
+  const [wish, setWish] = useState(null)
+  const [failed, setFailed] = useState(false)
+
+  useEffect(() => {
+    if (!completed) return undefined
+    let live = true
+    supabase.rpc('get_final_wish').then(({ data, error }) => {
+      if (!live) return
+      if (error) setFailed(true)
+      else setWish(data)
+    })
+    return () => { live = false }
+  }, [completed])
+
   return (
     <div className="panel panel-main">
       <div className="ph">YOUR LAST WISH</div>
       <div className="content">
         <div className="copy">
           <h2>One wish remains</h2>
-          <p>
-            Twelve days have passed and twelve wishes have gone. The one that stayed is on its way to
-            your inbox. If it does not arrive within a few minutes, check your spam folder.
-          </p>
-          <p>It is yours to make real.</p>
+          <p>Twelve days have passed and twelve wishes have gone. This is the one that stayed.</p>
+          {wish ? (
+            <blockquote className="final-wish">{wish}</blockquote>
+          ) : failed ? (
+            <p className="msg" role="alert">Could not load your wish. Please refresh the page.</p>
+          ) : (
+            <p>Your last wish is being prepared. This page checks again every minute.</p>
+          )}
+          {wish && <p>It is yours to make real.</p>}
         </div>
         <WishJar count={1} glowLast caption="1 FINAL WISH REMAINS" />
       </div>
@@ -449,7 +440,7 @@ else if (status.state === 'error') main = (
   </div>
 )
   else if (status.state === 'none') main = <Wishes onStarted={refresh} />
-  else if (status.state === 'completed' || status.day >= 13) main = <Final />
+  else if (status.state === 'completed' || status.day >= 13) main = <Final completed={status.state === 'completed'} />
   else main = <Ritual status={status} userId={session.user.id} onChange={refresh} onFulfilBurn={triggerBurn} />
 
   return (
